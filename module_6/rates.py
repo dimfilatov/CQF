@@ -358,6 +358,57 @@ class Rates:
         return True
 
     # ------------------------------------------------------------------
+    # Interpolation (piecewise-linear yield curve and its consistent
+    # instantaneous forward curve)
+    # ------------------------------------------------------------------
+    def _interp_bracket(self, tau):
+        """For each maturity in ``tau`` (scalar or array), locate the
+        tenor-grid bracket [T_i, T_{i+1}] such that T_i <= tau <= T_{i+1}
+        (``tau`` is clipped to the range of ``self.tenors``).
+
+        Returns (tau, i, T_i, T_{i+1}), all arrays of the same shape."""
+        T = self.tenors
+        tau = np.clip(np.asarray(tau, dtype=float), T[0], T[-1])
+        i = np.clip(np.searchsorted(T, tau, side="right") - 1, 0, T.size - 2)
+        return tau, i, T[i], T[i + 1]
+
+    def interpolate_yield(self, tau, curve=None, day_index=-1):
+        """Interpolate the (continuously-compounded) yield y(t,tau) at an
+        arbitrary maturity ``tau``, piecewise-linearly between the yield
+        curve nodes y_i = y(t,T_i) (from ``compute_yield()``):
+
+            y(t,tau) = y_i*(T_{i+1}-tau)/(T_{i+1}-T_i)
+                       + y_{i+1}*(tau-T_i)/(T_{i+1}-T_i), for T_i <= tau <= T_{i+1}
+
+        ``tau`` may be a scalar or an array (e.g. a quarterly grid).
+        """
+        scalar_input = np.isscalar(tau)
+        yields = self.compute_yield(curve=curve, day_index=day_index)
+        tau, i, T_i, T_ip1 = self._interp_bracket(tau)
+        y_i, y_ip1 = yields[i], yields[i + 1]
+
+        y_interp = (y_i * (T_ip1 - tau) + y_ip1 * (tau - T_i)) / (T_ip1 - T_i)
+        return float(y_interp) if scalar_input else y_interp
+
+    def interpolate_forward(self, tau, curve=None, day_index=-1):
+        """Interpolate the instantaneous forward rate f(t,tau) at an
+        arbitrary maturity ``tau``, consistent with the piecewise-linear
+        yield curve used in ``interpolate_yield()`` (f(t,tau) = y(t,tau) +
+        tau * dy/dtau(t,tau) on each linear segment):
+
+            f(t,tau) = y_i + (y_{i+1}-y_i)*(2*tau-T_i)/(T_{i+1}-T_i), for T_i <= tau <= T_{i+1}
+
+        ``tau`` may be a scalar or an array (e.g. a quarterly grid).
+        """
+        scalar_input = np.isscalar(tau)
+        yields = self.compute_yield(curve=curve, day_index=day_index)
+        tau, i, T_i, T_ip1 = self._interp_bracket(tau)
+        y_i, y_ip1 = yields[i], yields[i + 1]
+
+        f_interp = y_i + (y_ip1 - y_i) * (2 * tau - T_i) / (T_ip1 - T_i)
+        return float(f_interp) if scalar_input else f_interp
+
+    # ------------------------------------------------------------------
     # Plotting
     # ------------------------------------------------------------------
     def plot_forward_curves(self, curves=None, labels=None, ax=None, show=True):
@@ -448,6 +499,81 @@ class Rates:
         ax.set_xlabel("Maturity T (years)")
         ax.set_ylabel("Yield (%)")
         ax.set_title("Yield curves")
+        ax.legend()
+
+        if show:
+            plt.tight_layout()
+            plt.show()
+
+        return ax
+
+    def plot_interpolated_yield_curves(self, curves=None, labels=None, tau_grid=None, ax=None, show=True):
+        """Plot quarterly-interpolated spot (yield) curves y(t,tau) against
+        tau, using ``interpolate_yield()``.
+
+        curves   : list of forward-rate curve arrays aligned with
+                   ``self.tenors`` (defaults to today's curve).
+        labels   : legend labels matching ``curves``.
+        tau_grid : maturities at which to evaluate the interpolation
+                   (default: a quarterly grid spanning ``self.tenors``).
+        """
+        import matplotlib.pyplot as plt
+
+        if tau_grid is None:
+            tau_grid = np.arange(self.tenors[0], self.tenors[-1] + 1e-9, 0.25)
+
+        if curves is None:
+            curves = [self.get_curve(day_index=-1)]
+            labels = labels or ["Today"]
+
+        if ax is None:
+            _, ax = plt.subplots(figsize=(8, 5))
+
+        for curve, label in zip(curves, labels):
+            y_interp = self.interpolate_yield(tau_grid, curve=curve)
+            ax.plot(tau_grid, y_interp * 100, label=label)
+
+        ax.set_xlabel("Maturity tau (years)")
+        ax.set_ylabel("Yield (%)")
+        ax.set_title("Quarterly-interpolated spot (yield) curves")
+        ax.legend()
+
+        if show:
+            plt.tight_layout()
+            plt.show()
+
+        return ax
+
+    def plot_interpolated_forward_curves(self, curves=None, labels=None, tau_grid=None, ax=None, show=True):
+        """Plot quarterly-interpolated instantaneous forward curves
+        f(t,tau) against tau, consistent with the interpolated yield curve,
+        using ``interpolate_forward()``.
+
+        curves   : list of forward-rate curve arrays aligned with
+                   ``self.tenors`` (defaults to today's curve).
+        labels   : legend labels matching ``curves``.
+        tau_grid : maturities at which to evaluate the interpolation
+                   (default: a quarterly grid spanning ``self.tenors``).
+        """
+        import matplotlib.pyplot as plt
+
+        if tau_grid is None:
+            tau_grid = np.arange(self.tenors[0], self.tenors[-1] + 1e-9, 0.25)
+
+        if curves is None:
+            curves = [self.get_curve(day_index=-1)]
+            labels = labels or ["Today"]
+
+        if ax is None:
+            _, ax = plt.subplots(figsize=(8, 5))
+
+        for curve, label in zip(curves, labels):
+            f_interp = self.interpolate_forward(tau_grid, curve=curve)
+            ax.plot(tau_grid, f_interp * 100, label=label)
+
+        ax.set_xlabel("Maturity tau (years)")
+        ax.set_ylabel("Forward rate (%)")
+        ax.set_title("Quarterly-interpolated forward curves")
         ax.legend()
 
         if show:
@@ -581,5 +707,10 @@ if __name__ == "__main__":
     rates.plot_forward_curves(curves=horizon_curves, labels=horizon_labels)
     rates.plot_zcb_curves(curves=horizon_zcbs, labels=horizon_labels)
     rates.plot_yield_curves(curves=horizon_yields, labels=horizon_labels)
+
+    # Quarterly-interpolated spot (yield) and forward curves, at the same
+    # evaluation times t = 0 (today), 1, 5, 10 years.
+    rates.plot_interpolated_yield_curves(curves=horizon_curves, labels=horizon_labels)
+    rates.plot_interpolated_forward_curves(curves=horizon_curves, labels=horizon_labels)
 
     rates.plot_simulated_rates(simulated_paths, tenors_to_track=(0.08, 5, 25))

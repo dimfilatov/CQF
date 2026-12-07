@@ -61,10 +61,50 @@ feature selection, decision trees, and boosting.
 
 See [`module_4/README.md`](./module_4/README.md) for an inventory of the Python modules and a detailed explanation of estimation, prediction, boosting formulas, parameter search, and the distinction between logloss and ROC-AUC.
 
+## Module 5: NLP in Finance and Reinforcement Learning for Trading
+
+This module covers NLP techniques applied to financial text, and
+reinforcement learning (RL) for sequential decision-making in trading and
+asset allocation, plus a neural-network price-prediction baseline.
+
+### Key Components:
+- **NLP in Finance**: A notebook tour of nine frameworks, from classical bag-of-words models and sentiment classifiers to clustering/topic models, word embeddings, RNNs/LSTMs, transformers, pretrained encoders (BERT/FinBERT/FinEAS), LLMs, and quant-application pitfalls such as signal-search leakage
+- **RL Trading Agents**: A custom Gymnasium environment trained with Stable-Baselines3 (PPO/A2C) on NIFTY 50 data, benchmarked against buy-and-hold, plus a minimal hand-rolled two-asset allocation environment with a random agent
+- **LSTM Price Forecasting**: A Keras 3 LSTM model for next-day index-level prediction as a non-RL benchmark
+- **TDBP**: A TensorFlow replication of temporal-difference backpropagation pricing for vanilla, barrier, discrete-dividend and daily-price-limit payoffs
+
+### Files:
+- `NLP.ipynb`
+- `agent_stock_trading.py`
+- `neural_nets.py`
+- `random_agent.py`
+- `TDBP/`
+
+See [`module_5/README.md`](./module_5/README.md) and
+[`module_5/TDBP/README.md`](./module_5/TDBP/README.md) for details.
+
+## Module 6: Interest Rate and Credit Derivatives
+
+This module contains examples of short-rate/bond-option Monte Carlo pricing,
+HJM forward-rate modelling calibrated via PCA, and CDS credit-spread/hazard-rate
+bootstrapping.
+
+### Key Components:
+- **Bond and Bond-Option Pricing**: Monte-Carlo pricing of a zero-coupon bond under a short-rate model, and of a European call option on a bond via the forward-bond measure
+- **HJM Rate Modelling**: Forward-rate model calibrated via PCA on historical forward-rate curves under the Musiela parametrisation, with Monte-Carlo simulation and plotting utilities
+- **Credit Derivatives**: CDS pricing and hazard-rate bootstrapping (flat or piecewise-constant), with default/premium legs priced both numerically and in closed form
+
+### Files:
+- `bond_option_pricing.py`
+- `rates.py`
+- `credit.py`
+
+See [`module_6/README.md`](./module_6/README.md) for the bootstrapping formula and a detailed module overview.
+
 ## Requirements
 
 - Python 3.x
-- Required packages: pandas, numpy, matplotlib, scipy, cvxpy, plotly, yfinance, quantmod (and others as specified in individual modules)
+- Required packages: pandas, numpy, matplotlib, scipy, cvxpy, plotly, yfinance, quantmod, gymnasium, stable-baselines3, keras/tensorflow, scikit-learn (and others as specified in individual modules)
 
 ## Usage
 
