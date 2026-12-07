@@ -121,6 +121,9 @@ class CDS:
 
     def theoretical_default_leg(self):
         if len(self.tenors) == 1:
+            if self.cds_spread is not None:
+                self.h = self.bootstrap_hazard_rate_from_cds_spread(method="triangular")
+
             return self.h/(self.r + self.h) * self.lgd * (1 - np.exp(-(self.r + self.h) * self.T))
         else:
             hazard_rates = self.bootstrap_hazard_rate_from_cds_spread(method="piecewise_constant")
@@ -150,6 +153,8 @@ class CDS:
 
     def theoretical_annuity(self):
         if len(self.tenors) == 1:
+            if self.cds_spread is not None:
+                self.h = self.bootstrap_hazard_rate_from_cds_spread(method="triangular")
             return (1 - np.exp(-(self.r + self.h) * self.T)) / (self.r + self.h)
         else:
             hazard_rates = self.bootstrap_hazard_rate_from_cds_spread(method="piecewise_constant")
@@ -173,6 +178,19 @@ class CDS:
         if len(self.tenors) == 1:
             return default_leg / annuity
         return pandas.DataFrame({tenor: default_leg[tenor] / annuity[tenor] for tenor in self.tenors}, index=[0])
+
+    def implied_cds_index_spread(self):
+        premium_leg = sum(cds_pricer.theoretical_annuity() * self.cds_spread)
+        self.cds_spread = self.cds_spread.mean()
+        converged = False
+        eps = 1e-2
+        while not converged:
+            implied_premium_leg = self.cds_spread * self.theoretical_annuity() * 125
+            ratio = premium_leg / implied_premium_leg
+            self.cds_spread = self.cds_spread * ratio
+            converged = abs(ratio - 1) < eps
+        self.implied_hr = self.cds_spread / self.lgd
+        return self.cds_spread, self.implied_hr
 
     @staticmethod
     def hr_from_pd(pd, T):
@@ -232,12 +250,8 @@ if __name__ == "__main__":
     lgd = 0.6
     tenors = np.array([0.5, 1, 2, 3, 4, 5, 7, 10])
     cds_spread = np.array([3.20, 1.80, 1.25, 1.00, 0.85, 0.75, 0.65, 0.60]) / 100
-    cds_pricer = CDS(r=r, lgd=lgd, tenors=tenors, cds_spread=cds_spread)
-    pwc_hr = cds_pricer.bootstrap_hazard_rate_from_cds_spread(method="piecewise_constant")
-    
-    print("Piecewise-constant hazard rates (%):", np.round(pwc_hr * 100, 3))
-    cds_pricer.plot_hazard_rate_curve(pwc_hr)
 
+    cds_pricer = CDS(r=r, lgd=lgd, tenors=tenors, cds_spread=cds_spread)
     cds_pricer.sp()
     cds_pricer.pd()
     cds_pricer.df()
@@ -245,4 +259,23 @@ if __name__ == "__main__":
     print("theoretical default leg:" , cds_pricer.theoretical_default_leg())
     print("numerical annuity:" , cds_pricer.numerical_annuity())
     print("theoretical annuity:" , cds_pricer.theoretical_annuity())
+    pwc_hr = cds_pricer.bootstrap_hazard_rate_from_cds_spread(method="piecewise_constant")
+    
+    print("Piecewise-constant hazard rates (%):", np.round(pwc_hr * 100, 3))
+    cds_pricer.plot_hazard_rate_curve(pwc_hr)
+
+    # CDS index
+    r = 0.03
+    tenors = np.array([5])
+    lgd = 0.6
+    cds_spreads = pandas.read_csv("data/spreads.csv")["spread"].values / 100
+    cds_pricer = CDS(r=r, lgd=lgd, tenors=tenors, cds_spread=cds_spreads)
+    print("theoretical default leg:" , sum(cds_pricer.theoretical_default_leg()))
+    print("theoretical annuity:" , sum(cds_pricer.theoretical_annuity() * cds_spreads))
+
+    implied_cds_index_spread, implied_hr = cds_pricer.implied_cds_index_spread()
+    print("Implied CDS index spread:", implied_cds_index_spread)
+    print("Implied hazard rate:", implied_hr)
+
+
 
