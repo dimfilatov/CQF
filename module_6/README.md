@@ -9,7 +9,8 @@ bootstrapping.
 | Module | Summary |
 | --- | --- |
 | `bond_option_pricing.py` | Monte-Carlo pricing of a zero-coupon bond under a short-rate model, and of a European call option on a bond using the forward-bond measure. |
-| `credit.py` | CDS pricing and hazard-rate calibration: converts CDS spreads to hazard rates (flat or bootstrapped piecewise-constant), and prices the default/premium legs both numerically and in closed form. |
+| `credit.py` | CDS pricing and hazard-rate calibration: converts CDS spreads to hazard rates (flat or bootstrapped piecewise-constant), prices the default/premium legs both numerically and in closed form, and derives an implied fair spread/hazard rate for a CDS index from its constituents' spreads. |
+| `merton.py` | Merton structural credit model: prices equity/debt as options on the firm value and derives the risk-neutral default probability, hazard rate, recovery rate and (triangular-approximation) credit-spread term structure. |
 | `rates.py` | HJM (Heath-Jarrow-Morton) forward-rate model calibrated via Principal Component Analysis (PCA) on historical forward-rate curves, under the Musiela parametrisation, with Monte-Carlo simulation and plotting utilities. |
 
 ## `bond_option_pricing.py`: short-rate and forward-bond Monte Carlo
@@ -105,6 +106,48 @@ derives discount/yield curves. Workflow and formulas, by method:
 11. **`plot_forward_curves`** (and related plotting helpers) display forward
     curves, PCs, and simulated paths.
 
+## `merton.py`: Merton structural credit model
+
+`MertonModel` treats a firm's equity as a European call option on its asset
+value $V$, struck at the face value of debt $D$ maturing at $T$ (Merton,
+1974), and derives the implied default probability, hazard rate, recovery
+rate and credit spread:
+
+$$
+d_1(T,V,D) = \frac{\ln(V/D) + \left(r + \tfrac{1}{2}\sigma^2\right)T}{\sigma\sqrt{T}},
+\qquad
+d_2(T,V,D) = d_1(T,V,D) - \sigma\sqrt{T}
+$$
+
+$$
+E = V\,N(d_1) - D\,e^{-rT}N(d_2), \qquad
+B = V\,N(-d_1) + D\,e^{-rT}N(d_2)
+$$
+
+where $E$ is the (Black-Scholes) equity value, $B$ is the risky debt value,
+$r$ is the risk-free rate and $\sigma$ is the asset volatility.
+
+- **`default_probability`** is the risk-neutral probability that assets
+  fall short of debt at maturity, $\mathrm{PD} = N(-d_2)$.
+- **`hazard_rate`** converts this to a flat (constant) hazard rate implied
+  over horizon $T$: $h = -\ln(1-\mathrm{PD})/T$.
+- **`recovery_rate`** gives the implied recovery on default,
+  $$
+  \mathrm{RR} = \frac{V}{D}\,e^{rT}\,\frac{N(-d_1)}{N(-d_2)}.
+  $$
+- **`credit_spread(method="triangular")`** applies the flat-curve
+  "triangular" approximation $s \approx h\,(1-\mathrm{RR})$ (i.e.
+  $\mathrm{LGD} = 1-\mathrm{RR}$), the same approximation used in
+  `credit.py`'s `credit_spread_from_hr`.
+- **`credit_spread_curve`** evaluates `credit_spread` across a grid of
+  tenors (re-solving $d_1,d_2$ and hence $\mathrm{PD}$, $h$, $\mathrm{RR}$ at
+  each $T$) to trace out an implied credit-spread term structure, and
+  **`plot_credit_spread_curve`** plots it.
+
+The module's `__main__` example also sweeps the firm value $V$ at fixed $T$
+to plot how equity and debt values trade off as $V$ ranges from near-default
+to comfortably solvent.
+
 ## `credit.py`: CDS hazard-rate bootstrap
 
 `CDS.piecewise_constant_hazard_rate` bootstraps a piecewise-constant hazard
@@ -165,12 +208,44 @@ since each $h_i$ is constant over its segment.
 - **`hr_from_pd`** converts a cumulative default probability to a flat
   hazard rate via $h = -\ln(1-\mathrm{pd})/T$.
 
+### CDS index: implied fair spread
+
+A CDS index (e.g. CDX/iTraxx) references a basket of $n$ single-name CDS
+(here $n=125$) and trades on a single index spread, even though its
+constituents have different individual spreads. `CDS.implied_cds_index_spread`
+solves for the flat index spread/hazard rate whose premium leg (on the
+index's own annuity) reproduces the basket's true weighted premium leg at
+par, i.e. it is **not** simply the average of constituent spreads:
+
+1. The true index premium leg is the sum, across constituents, of each
+   name's own annuity valued at its own spread:
+   $$
+   \mathrm{PL} = \sum_{k=1}^{n} s_k \cdot \mathrm{Annuity}(h_k)
+   $$
+   where each constituent's flat hazard rate $h_k$ is bootstrapped from its
+   spread $s_k$ via the triangular approximation ($h_k = s_k/\mathrm{LGD}$),
+   and $\mathrm{Annuity}(h_k)$ is `theoretical_annuity()` evaluated at that
+   $h_k$ (single-tenor case).
+2. Starting from $s_{\text{idx}} = \bar{s}$ (the mean constituent spread),
+   the method iterates
+   $$
+   \mathrm{PL}_{\text{idx}} = s_{\text{idx}} \cdot \mathrm{Annuity}(h_{\text{idx}}) \cdot n,
+   \qquad
+   s_{\text{idx}} \leftarrow s_{\text{idx}} \cdot \frac{\mathrm{PL}}{\mathrm{PL}_{\text{idx}}},
+   \qquad h_{\text{idx}} = s_{\text{idx}}/\mathrm{LGD}
+   $$
+   until the ratio $\mathrm{PL}/\mathrm{PL}_{\text{idx}}$ is within `eps` of
+   1, returning the implied fair index spread $s_{\text{idx}}$ and its
+   implied hazard rate $h_{\text{idx}}$.
+
 ## Data
 
 - `data/rates.csv`: historical forward-rate curves $F(t,T)$ used by
   `rates.py`. The first column is the day index (business days); the header
   row (other than the first column) gives the tenors $\tau$ (in years); each
   cell is $F(t,T)$ in percent.
+- `data/spreads.csv`: constituent CDS spreads (in percent) for the CDS
+  index example in `credit.py`, one row per name.
 
 ## Requirements
 
