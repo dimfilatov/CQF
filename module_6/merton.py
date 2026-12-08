@@ -28,9 +28,14 @@ class MertonModel:
     def recovery_rate(self, T, Firm_Value, Debt):
         return Firm_Value / Debt * exp(self.Interest_rate * T) * norm.cdf(-self.d1(T, Firm_Value, Debt))/norm.cdf(-self.d2(T, Firm_Value, Debt))
 
+    def risk_free_bond(self, T, Debt):
+        return Debt * exp(-self.Interest_rate * T)
+     
     def credit_spread(self, T, Firm_Value, Debt, method):
         if method == "triangular":
             return self.hazard_rate(T, Firm_Value, Debt) * ( 1- self.recovery_rate(T, Firm_Value, Debt))
+        elif method == "merton":
+            return -log(self.debt_value(T, Firm_Value, Debt) / self.risk_free_bond(T, Debt)) / T
 
     def credit_spread_curve(self, tenors, Firm_Value, Debt, method):
         return [self.credit_spread(float(T), Firm_Value, Debt, method) for T in tenors]
@@ -65,9 +70,8 @@ if __name__ == "__main__":
     recovery = model.recovery_rate(Maturity, Firm_Value, Debt)
     print(f"Recovery Rate: {recovery}")
 
-    implied_credit_spread = model.credit_spread(T=Maturity, Firm_Value=Firm_Value, Debt=Debt, method="triangular")
+    implied_credit_spread = model.credit_spread(T=Maturity, Firm_Value=Firm_Value, Debt=Debt, method="merton")
     print(f"Implied Credit Spread: {implied_credit_spread}")
-
 
     # credit spread curve
     tenors = np.linspace(0.25, 10, 40)
