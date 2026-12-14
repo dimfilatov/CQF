@@ -4,7 +4,7 @@ from scipy.optimize import brentq
 
 class CDS:
     dt = 0.01
-    def __init__(self, r, lgd, tenors, h=None, cds_spread=None):
+    def __init__(self, lgd, tenors,r=None, discountfactor=None, h=None, cds_spread=None):
         self.r = r
         self.h = h
         self.cds_spread = cds_spread
@@ -15,6 +15,7 @@ class CDS:
         # so legs/annuities can be evaluated at the final tenor too.
         n_steps = int(round(self.T / self.dt))
         self.extended_tenors = np.linspace(0, self.T, n_steps + 1)
+        self.discountfactor = discountfactor if discountfactor is not None else np.exp(-self.r * self.extended_tenors)
 
     def credit_spread_from_hr(self, h):
         return h * self.lgd
@@ -105,18 +106,15 @@ class CDS:
     
     def pd(self):
         self.pd = self.sp[:-1] - self.sp[1:]
-    
-    def df(self):
-        self.df = np.exp(-self.r * self.extended_tenors)
 
     def numerical_default_leg(self):
         if len(self.tenors) == 1:
-            return self.lgd * np.sum(self.pd * self.df[1:])
+            return self.lgd * np.sum(self.pd * self.discountfactor[1:])
         else:
             default_leg = {}
             for tenor in self.tenors:
                 idx = int(round(tenor / self.dt))
-                default_leg[tenor] = self.lgd * np.sum(self.pd[:idx] * self.df[1:idx + 1])
+                default_leg[tenor] = self.lgd * np.sum(self.pd[:idx] * self.discountfactor[1:idx + 1])
             return pandas.DataFrame(default_leg, index=[0])
 
     def theoretical_default_leg(self):
@@ -143,12 +141,12 @@ class CDS:
 
     def numerical_annuity(self):
         if len(self.tenors) == 1:
-            return np.sum(self.sp[1:] * self.df[1:]) * self.dt
+            return np.sum(self.sp[1:] * self.discountfactor[1:]) * self.dt
         else:
             annuity = {}
             for tenor in self.tenors:
                 idx = int(round(tenor / self.dt))
-                annuity[tenor] = np.sum(self.sp[1:idx + 1] * self.df[1:idx + 1]) * self.dt
+                annuity[tenor] = np.sum(self.sp[1:idx + 1] * self.discountfactor[1:idx + 1]) * self.dt
             return pandas.DataFrame(annuity, index=[0])
 
     def theoretical_annuity(self):
@@ -227,6 +225,68 @@ class CDS:
         return ax
 
 
+def plot_lines(df, title=None, xTitle=None, yTitle=None, secondary_y=None, secondary_y_title=None,
+               ax=None, show=True):
+
+    import matplotlib.pyplot as plt
+
+    # Plotly's default qualitative palette, for a similar look to plotly charts.
+    palette = ["#636EFA", "#EF553B", "#00CC96", "#AB63FA", "#FFA15A",
+               "#19D3F3", "#FF6692", "#B6E880", "#FF97FF", "#FECB52"]
+    neutral_color = "#2a3f5f"
+
+    secondary_y_cols = [secondary_y] if isinstance(secondary_y, str) else (secondary_y or [])
+    column_colors = {column: palette[i % len(palette)] for i, column in enumerate(df.columns)}
+    primary_columns = [c for c in df.columns if c not in secondary_y_cols]
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=(10, 5))
+
+    secondary_ax = ax.twinx() if secondary_y_cols else None
+
+    lines = []
+    for column in df.columns:
+        is_secondary = column in secondary_y_cols
+        target_ax = secondary_ax if is_secondary else ax
+        line, = target_ax.plot(df.index, df[column], label=column, color=column_colors[column],
+                                marker="o", markersize=4, linewidth=1.5,
+                                linestyle="--" if is_secondary else "-")
+        lines.append(line)
+
+    # Only color-code an axis to a single line's color when it's the only
+    # line on that axis; otherwise keep it neutral, since no one color applies.
+    primary_color = column_colors[primary_columns[0]] if len(primary_columns) == 1 else neutral_color
+    secondary_color = (column_colors[secondary_y_cols[0]] if len(secondary_y_cols) == 1
+                       else neutral_color)
+
+    ax.set_xlabel(xTitle)
+    ax.set_ylabel(yTitle, color=primary_color)
+    ax.tick_params(axis="y", colors=primary_color)
+    ax.spines["left"].set_color(primary_color)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.grid(axis="y", color="lightgrey", linewidth=0.5)
+    ax.set_axisbelow(True)
+
+    if secondary_ax is not None:
+        secondary_ax.set_ylabel(secondary_y_title, color=secondary_color)
+        secondary_ax.tick_params(axis="y", colors=secondary_color)
+        secondary_ax.spines["right"].set_color(secondary_color)
+        secondary_ax.spines["top"].set_visible(False)
+        secondary_ax.spines["left"].set_visible(False)
+        secondary_ax.grid(False)
+
+    ax.set_title(title, loc="left", fontsize=14, color=neutral_color)
+    ax.legend(lines, [line.get_label() for line in lines], loc="lower right",
+              bbox_to_anchor=(1.0, 1.02), ncol=len(lines), frameon=False)
+
+    if show:
+        plt.tight_layout()
+        plt.show()
+
+    return ax
+
+
 if __name__ == "__main__":
 
     # example when hazard rate is known and we want to compute the CDS legs and spread
@@ -238,23 +298,21 @@ if __name__ == "__main__":
     cds_pricer = CDS(r=r, lgd=lgd, tenors=tenors, h=h)
     cds_pricer.sp()
     cds_pricer.pd()
-    cds_pricer.df()
     print("numerical default leg:" , cds_pricer.numerical_default_leg())
     print("theoretical default leg:" , cds_pricer.theoretical_default_leg())
     print("numerical annuity:" , cds_pricer.numerical_annuity())
     print("theoretical annuity:" , cds_pricer.theoretical_annuity())
     print("theoretical spread:" , cds_pricer.theoretical_spread())
 
-    # example when market CDS spreads are known and we want to infer the hazard rates, premium and default leg
+    # example when market CDS spreads are known, short-term rate is constant and we want to infer the hazard rates, premium and default leg
     r = 0.03
     lgd = 0.6
     tenors = np.array([0.5, 1, 2, 3, 4, 5, 7, 10])
-    cds_spread = np.array([3.20, 1.80, 1.25, 1.00, 0.85, 0.75, 0.65, 0.60]) / 100
+    cds_spread = np.array([3.20, 1.80, 1.25, 1.00, 0.85, 0.75, 0.65, 0.60]) / 10000
 
     cds_pricer = CDS(r=r, lgd=lgd, tenors=tenors, cds_spread=cds_spread)
     cds_pricer.sp()
     cds_pricer.pd()
-    cds_pricer.df()
     print("numerical default leg:" , cds_pricer.numerical_default_leg())
     print("theoretical default leg:" , cds_pricer.theoretical_default_leg())
     print("numerical annuity:" , cds_pricer.numerical_annuity())
@@ -277,5 +335,30 @@ if __name__ == "__main__":
     print("Implied CDS index spread:", implied_cds_index_spread)
     print("Implied hazard rate:", implied_hr)
 
+    # example when hazard rate is known and we want to compute SP and DP
+    h = 0.05
+    tenors = np.arange(15)
+    cds_pricer = CDS(r=r, lgd=lgd, tenors=tenors, h=h)
+    cds_pricer.sp()
+    
+    sample_surv = pandas.DataFrame(
+        {"Survival Probability": cds_pricer.sp, "Default": 1 - cds_pricer.sp},
+        index=cds_pricer.extended_tenors,
+    )
+    plot_lines(sample_surv,
+               title=f'Survival Probability (theoretical hazard rate {h})',
+               xTitle='Maturity',
+               yTitle='Survival Probability',
+               secondary_y='Default',
+               secondary_y_title='Default Probability')
 
+    # example when hazard rate is known and we want to plot survival probability curves for different hazard rates
+    h1, h2, h3 = 0.01, 0.03, 0.08   # 8% unlikely
+
+    sample_surv = pandas.DataFrame({f'h = {l:.0%}': np.exp(-l * tenors)
+                      for l in (h1, h2, h3)})
+    plot_lines(sample_surv,
+               title="Survival Probability for different intensity levels (constant)",
+               xTitle="CDS Maturity",
+               yTitle="Survival Prob")
 
