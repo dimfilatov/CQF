@@ -1,0 +1,218 @@
+# add a grid plot function to compare default frequencies against default probabilities across names
+    # Plotly's default qualitative palette, for a similar look to plotly charts.
+PALETTE = ["#636EFA", "#EF553B", "#00CC96", "#AB63FA", "#FFA15A",
+            "#19D3F3", "#FF6692", "#B6E880", "#FF97FF", "#FECB52"]
+NEUTRAL_COLOR = "#2a3f5f"
+import numpy as np
+
+def plot_default_probability_comparison(default_probabilities, default_frequency, tenors, show=True):
+    """Plot a grid of line charts, one per name, comparing the bootstrapped
+    (implied) cumulative default probability term structure against the
+    Monte-Carlo-simulated default frequency term structure, across arrears.
+
+    Args:
+        default_probabilities (dict): name -> array of cumulative implied
+            default probabilities, including the leading t=0 value (0);
+            only the entries aligned with `tenors` (i.e. `[1:]`) are plotted.
+        default_frequency (dict): name -> array of simulated default
+            frequencies per arrear (fraction of simulated paths that
+            defaulted by each tenor in `tenors`).
+        tenors (array-like): arrear boundaries (years) shared across names.
+        show (bool): whether to call plt.show() after building the grid.
+
+    Returns:
+        matplotlib.figure.Figure: the figure containing the grid of subplots.
+    """
+    import matplotlib.pyplot as plt
+
+    names = list(default_probabilities.keys())
+    num_columns = min(3, len(names))
+    num_rows = (len(names) + num_columns - 1) // num_columns
+    fig, axes = plt.subplots(num_rows, num_columns, figsize=(5 * num_columns, 4 * num_rows), squeeze=False)
+    axes = axes.flatten()
+
+    for i, name in enumerate(names):
+        ax = axes[i]
+        implied = np.asarray(default_probabilities[name])[-len(tenors):] * 100
+        simulated = np.asarray(default_frequency[name]) * 100
+        ax.plot(tenors, implied, marker="o", markersize=4, linewidth=1.5,
+                color=PALETTE[0], label="Implied (bootstrap)")
+        ax.plot(tenors, simulated, marker="o", markersize=4, linewidth=1.5,
+                color=PALETTE[1], label="Simulated (Monte Carlo)")
+        ax.set_title(name, loc="left", fontsize=12, color=NEUTRAL_COLOR)
+        ax.set_xlabel("Tenor (years)")
+        ax.set_ylabel("Default probability (%)")
+        ax.grid(axis="y", color="lightgrey", linewidth=0.5)
+        ax.set_axisbelow(True)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.legend(loc="best", frameon=False)
+
+    for j in range(len(names), len(axes)):
+        fig.delaxes(axes[j])
+
+    fig.suptitle("Implied vs Simulated Default Probability Term Structures by Name")
+    plt.tight_layout()
+    if show:
+        plt.show()
+        plt.close(fig)
+
+    return fig
+
+def plot_hazard_rate_curves(hazard_rates, t, ax=None, show=True):
+        """Plot piecewise-constant hazard rate curves as step functions, one
+        per name, all on the same axes.
+
+        hazard_rates : mapping of name -> array aligned with self.tenors,
+                        where hazard_rates[name][i] applies to the segment
+                        between tenors[i-1] (or 0 for the first segment) and
+                        tenors[i]. A plain array/list is also accepted for a
+                        single, unlabeled curve.
+        """
+        import matplotlib.pyplot as plt
+
+        if not isinstance(hazard_rates, dict):
+            hazard_rates = {"Hazard rate": hazard_rates}
+
+        if ax is None:
+            _, ax = plt.subplots(figsize=(8, 5))
+
+        # self.tenors already starts at 0 (e.g. [0, 1, 2, ...]); each
+        # hazard_rates[i] applies over (tenors[i], tenors[i+1]]. The
+        # duplicated last value is only there to match step()'s x/y length
+        # requirement and is never actually rendered.
+        boundaries = t
+
+        for i, (name, rates) in enumerate(hazard_rates.items()):
+            step_values = np.append(rates, rates[-1]) * 100
+            color = PALETTE[i % len(PALETTE)]
+            ax.step(boundaries, step_values, where="post", marker="o", markersize=3,
+                    label=name, color=color)
+
+        ax.set_xlabel("Tenor (years)")
+        ax.set_ylabel("Hazard rate (%)")
+        ax.set_title("Piecewise-constant hazard rate curves", loc="left", fontsize=14,
+                     color=NEUTRAL_COLOR)
+        ax.grid(axis="y", color="lightgrey", linewidth=0.5)
+        ax.set_axisbelow(True)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        if len(hazard_rates) > 1:
+            ax.legend(loc="best", frameon=False)
+
+        if show:
+            plt.tight_layout()
+            plt.show()
+            plt.close(ax.get_figure())
+
+        return ax
+
+def plot_survival_curves(p, ax=None, show=True):
+        """Plot survival probability curves, one per name, all on the same axes.
+
+        survival_probabilities : mapping of name -> array aligned with
+                                  self.tenors (including the t=0 value of 1.0).
+                                  A plain array/list is also accepted for a
+                                  single, unlabeled curve.
+        """
+        import matplotlib.pyplot as plt
+
+        if not isinstance(p, dict):
+            p = {"Survival probability": p}
+
+        if ax is None:
+            _, ax = plt.subplots(figsize=(8, 5))
+
+        # self.tenors already starts at 0, aligned with p (which includes
+        # the t=0 survival probability of 1.0).
+        boundaries = np.arange(len(next(iter(p.values()))))
+
+        for i, (name, prob) in enumerate(p.items()):
+            color = PALETTE[i % len(PALETTE)]
+            ax.plot(boundaries, np.asarray(prob) * 100, marker="o", markersize=4,
+                    linewidth=1.5, label=name, color=color)
+
+        ax.set_xlabel("Tenor (years)")
+        ax.set_ylabel("Survival probability (%)")
+        ax.set_title("Survival probability curves", loc="left", fontsize=14,
+                     color=NEUTRAL_COLOR)
+        ax.grid(axis="y", color="lightgrey", linewidth=0.5)
+        ax.set_axisbelow(True)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        if len(p) > 1:
+            ax.legend(loc="best", frameon=False)
+
+        if show:
+            plt.tight_layout()
+            plt.show()
+            plt.close(ax.get_figure())
+
+        return ax
+
+def plot_lines(df, title=None, xTitle=None, yTitle=None, secondary_y=None, secondary_y_title=None,
+                ax=None, show=True):
+
+        import matplotlib.pyplot as plt
+
+        # Plotly's default qualitative palette, for a similar look to plotly charts.
+        palette = ["#636EFA", "#EF553B", "#00CC96", "#AB63FA", "#FFA15A",
+                "#19D3F3", "#FF6692", "#B6E880", "#FF97FF", "#FECB52"]
+        NEUTRAL_COLOR = "#2a3f5f"
+
+        secondary_y_cols = [secondary_y] if isinstance(secondary_y, str) else (secondary_y or [])
+        column_colors = {column: palette[i % len(palette)] for i, column in enumerate(df.columns)}
+        primary_columns = [c for c in df.columns if c not in secondary_y_cols]
+
+        if ax is None:
+            _, ax = plt.subplots(figsize=(10, 5))
+
+        secondary_ax = ax.twinx() if secondary_y_cols else None
+
+        lines = []
+        for column in df.columns:
+            is_secondary = column in secondary_y_cols
+            target_ax = secondary_ax if is_secondary else ax
+            line, = target_ax.plot(df.index, df[column], label=column, color=column_colors[column],
+                                    marker="o", markersize=4, linewidth=1.5,
+                                    linestyle="--" if is_secondary else "-")
+            lines.append(line)
+
+        # Only color-code an axis to a single line's color when it's the only
+        # line on that axis; otherwise keep it neutral, since no one color applies.
+        primary_color = column_colors[primary_columns[0]] if len(primary_columns) == 1 else NEUTRAL_COLOR
+        secondary_color = (column_colors[secondary_y_cols[0]] if len(secondary_y_cols) == 1
+                        else NEUTRAL_COLOR)
+
+        ax.set_xlabel(xTitle)
+        ax.set_ylabel(yTitle, color=primary_color)
+        ax.tick_params(axis="y", colors=primary_color)
+        ax.spines["left"].set_color(primary_color)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        if secondary_ax:
+            secondary_ax.set_ylabel(secondary_y_title, color=secondary_color)
+            secondary_ax.tick_params(axis="y", colors=secondary_color)
+            secondary_ax.spines["right"].set_color(secondary_color)
+            secondary_ax.spines["top"].set_visible(False)
+        ax.grid(axis="y", color="lightgrey", linewidth=0.5)
+        ax.set_axisbelow(True)
+
+        if secondary_ax is not None:
+            secondary_ax.set_ylabel(secondary_y_title, color=secondary_color)
+            secondary_ax.tick_params(axis="y", colors=secondary_color)
+            secondary_ax.spines["right"].set_color(secondary_color)
+            secondary_ax.spines["top"].set_visible(False)
+            secondary_ax.spines["left"].set_visible(False)
+            secondary_ax.grid(False)
+
+        ax.set_title(title, loc="left", fontsize=14, color=NEUTRAL_COLOR)
+        ax.legend(lines, [line.get_label() for line in lines], loc="lower right",
+                bbox_to_anchor=(1.0, 1.02), ncol=len(lines), frameon=False)
+
+        if show:
+            plt.tight_layout()
+            plt.show()
+            plt.close(ax.get_figure())
+
+        return ax
