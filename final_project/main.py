@@ -1,3 +1,4 @@
+from cds import CDS
 from data_engineering import DataEngineering
 import pandas as pd
 import numpy as np
@@ -5,7 +6,7 @@ from simulation_engine import SimulationEngine
 from model_configuration import ModelConfiguration
 from zcb import ZCBCurve
 from credit import CreditCurve
-from utils import plot_default_probability_comparison, plot_hazard_rate_curves, plot_survival_curves
+from utils import plot_default_probability_comparison, plot_hazard_rate_curves, plot_survival_curves, plot_lines
 
 config_path = "config.cfg"
 zcb_path = "data/zcb.csv"
@@ -18,6 +19,7 @@ zcb_m = zcb.columns.astype(int).tolist()
 zcb = zcb.iloc[0].astype(float).tolist()
 credit_m = credit.columns[1:].astype(int).tolist()
 cds_tenors = np.arange(config.maturity+config.arrears, step=config.arrears)
+num_names = credit.shape[0]
 
 #####################################
 # Part 1
@@ -127,20 +129,35 @@ if config.copula == "t":
 # Simulate time-to-default
 ttd = {}
 default = {}
-default_frequency = {}
+default_freq = {}
 for i, name in enumerate(config.yahoo_symbols):
     ttd[name] = sim_engine.simulate_ttd(
         marginal_uniform_variates=u_sim[:, i],
         cum_hazard=cum_hazard[name],
         tenors=cds_tenors[1:]
     )
-    default[name] = sim_engine.default(ttd[name], cds_tenors[1:])
-    default_frequency[name] = sim_engine.default_frequency(default[name])
+    default[name] = sim_engine.default(ttd[name], cds_tenors[1:], t2d_floor=config.t2d_floor)
+    default_freq[name] = sim_engine.default_frequency(default[name])
 
 # Validation step
 # Compare, per name, the bootstrapped (implied) cumulative default probability
 # term structure against the Monte-Carlo-simulated default frequency term structure.
-plot_default_probability_comparison(default_probabilities, default_frequency, cds_tenors[1:])
+plot_default_probability_comparison(default_probabilities, default_freq, cds_tenors[1:])
+
+cum_default = SimulationEngine.cumulative_default_count(default)
+cds = CDS(
+    recovery=config.recovery,
+    zcb=zcb_linear[1:],
+    cum_default=cum_default,
+    num_names=num_names,
+    arrears=config.arrears
+)
+fair_spread= {}
+for kth_to_def in range(1, config.basket_size + 1):
+
+    fair_spread[kth_to_def] = cds.fair_basket_spread(kth_to_def)
+    print(f"Fair basket spread for {kth_to_def}-th to default: {fair_spread[kth_to_def]}")
+
 
 
 ##############
@@ -151,25 +168,40 @@ plot_default_probability_comparison(default_probabilities, default_frequency, cd
 # CDS repricing validation (per name)
 #####
 # As a sanity check on the bootstrap in Q1, reprice each name's CDS spreads
-# from its bootstrapped survival probabilities and compare them against the
-# original market spreads: a correct bootstrap should reproduce them exactly.
+# from its bootstrapped survival probabilities -- using the same quarterly
+# premium-accrual grid the bootstrap itself assumed -- and compare the
+# repriced spread at each annual market tenor against the original quoted
+# market spread: a correct bootstrap should reproduce them (near) exactly.
 
-# validation_curves = Curves(config.tenors, config.recovery, discount_factors)
-# validation_curves.time_delta()
+# `cds.fair_spread` only relies on `self.LGD` plus its own `p`/`zcb`/`t`
+# arguments, so the basket-pricing `cds` instance created in Q4 (built with
+# the same recovery assumption) can be reused here directly.
+fair_spreads = {
+    ticker: cds.fair_spread(p, zcb_linear, cds_tenors)
+    for ticker, p in survival_probabilities.items()
+}
 
-# fair_spreads = {
-#     ticker: validation_curves.fair_spread(p)
-#     for ticker, p in survival_probabilities.items()
-# }
+# `fair_spreads[ticker]` holds one fair spread per quarterly arrear
+# (cds_tenors[1:]); keep only the ones at the annual market tenors (every
+# 4th quarter, i.e. 1y, 2y, ..., 5y) where we actually have quoted spreads.
+annual_step = int(round(1 / config.arrears))
+fair_spreads_annual = {
+    ticker: s[annual_step - 1::annual_step] for ticker, s in fair_spreads.items()
+}
 
-# fair_spreads_df = pd.DataFrame(fair_spreads, index=config.tenors[1:]).T * 10**4
-# market_spreads_df = credit.set_index("Ticker")
-# repricing_error_bps = (fair_spreads_df - market_spreads_df.values).abs()
+# Re-read the original market spreads: `credit` was reassigned inside the
+# Q1 loop (it now holds the last bootstrapped CreditCurve, not the DataFrame).
+market_spreads_df = pd.read_csv(credit_path).set_index("Ticker").drop(columns="0")
+market_spreads_df.columns = market_spreads_df.columns.astype(int)
 
-# print("Repriced CDS spreads (bps):")
-# print(fair_spreads_df)
-# print("Max repricing error (bps):", repricing_error_bps.values.max())
+fair_spreads_df = pd.DataFrame(fair_spreads_annual, index=market_spreads_df.columns).T * 10**4
+repricing_error_bps = (fair_spreads_df - market_spreads_df).abs()
 
-# # Plot all names' repriced credit curves in one chart
-# validation_curves.plot_fair_spread(fair_spreads)
+print("Repriced CDS spreads (bps):")
+print(fair_spreads_df)
+print("Max repricing error (bps):", repricing_error_bps.values.max())
+
+# Plot all names' repriced credit curves in one chart
+plot_lines(fair_spreads_df.T, title="Repriced CDS Spreads by Name",
+           xTitle="Tenor (years)", yTitle="Fair spread (bps)")
 

@@ -83,7 +83,7 @@ class SimulationEngine:
         return default_time
 
     @staticmethod
-    def default(default_time, tenors):
+    def default(default_time, tenors, t2d_floor):
         """Indicate, for every simulated path and every arrear (tenor),
         whether default has occurred by that tenor. Fully vectorized via
         broadcasting (no explicit loop over paths or arrears).
@@ -96,7 +96,14 @@ class SimulationEngine:
             np.ndarray: boolean matrix of shape (n, m); element [i, j] is
                 True when path i has defaulted by tenors[j].
         """
+        default_time = np.maximum(default_time, t2d_floor)
         return np.asarray(default_time)[:, None] < np.asarray(tenors)[None, :]
+    
+    @staticmethod
+    def cumulative_default_count(default):
+        total = sum(default.values())          # element-wise sum across keys
+        cum_default = np.cumsum(total, axis=1)
+        return cum_default
 
     @staticmethod
     def default_frequency(default):

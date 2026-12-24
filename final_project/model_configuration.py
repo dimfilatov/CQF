@@ -28,3 +28,5 @@ class ModelConfiguration:
         self.recovery = config.getfloat("model", "recovery")
         self.arrears = config.getfloat("model", "arrears")
         self.maturity = config.getint("model", "maturity")
+        self.t2d_floor = config.getfloat("model", "t2d_floor")
+        self.basket_size = config.getint("model", "basket_size")
