@@ -6,7 +6,7 @@ from simulation_engine import SimulationEngine
 from model_configuration import ModelConfiguration
 from zcb import ZCBCurve
 from credit import CreditCurve
-from utils import plot_default_probability_comparison, plot_hazard_rate_curves, plot_survival_curves, plot_lines
+from utils import plot_default_probability_comparison, plot_hazard_rate_curves, plot_survival_curves, plot_lines, plot_fair_basket_spreads
 
 config_path = "config.cfg"
 zcb_path = "data/zcb.csv"
@@ -150,13 +150,17 @@ cds = CDS(
     zcb=zcb_linear[1:],
     cum_default=cum_default,
     num_names=num_names,
-    arrears=config.arrears
+    arrears=config.arrears,
+    notional=config.notional
+    
 )
 fair_spread= {}
 for kth_to_def in range(1, config.basket_size + 1):
 
     fair_spread[kth_to_def] = cds.fair_basket_spread(kth_to_def)
     print(f"Fair basket spread for {kth_to_def}-th to default: {fair_spread[kth_to_def]}")
+
+plot_fair_basket_spreads(fair_spread)
 
 
 

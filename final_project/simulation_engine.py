@@ -101,8 +101,7 @@ class SimulationEngine:
     
     @staticmethod
     def cumulative_default_count(default):
-        total = sum(default.values())          # element-wise sum across keys
-        cum_default = np.cumsum(total, axis=1)
+        cum_default = sum(default.values())          # element-wise sum across keys
         return cum_default
 
     @staticmethod
