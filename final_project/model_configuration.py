@@ -30,3 +30,4 @@ class ModelConfiguration:
         self.maturity = config.getint("model", "maturity")
         self.t2d_floor = config.getfloat("model", "t2d_floor")
         self.basket_size = config.getint("model", "basket_size")
+        self.notional = config.getfloat("model", "notional")

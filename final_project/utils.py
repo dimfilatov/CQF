@@ -150,6 +150,42 @@ def plot_survival_curves(p, ax=None, show=True):
 
         return ax
 
+def plot_fair_basket_spreads(fair_spread, ax=None, show=True):
+        """Plot fair basket spreads (in bps) as a line chart against
+        k-th-to-default order.
+
+        fair_spread : mapping of kth_to_def (int) -> fair basket spread
+                      (decimal, e.g. 0.0464 for 464 bps), as produced by
+                      `CDS.fair_basket_spread`.
+        """
+        import matplotlib.pyplot as plt
+
+        orders = list(fair_spread.keys())
+        spreads_bps = [fair_spread[k] * 10**4 for k in orders]
+
+        if ax is None:
+            _, ax = plt.subplots(figsize=(8, 5))
+
+        ax.plot(orders, spreads_bps, marker="o", markersize=4, linewidth=1.5,
+                color=PALETTE[0])
+
+        ax.set_xlabel("k-th to default")
+        ax.set_ylabel("Fair basket spread (bps)")
+        ax.set_title("Fair Basket Spread by Default Order", loc="left", fontsize=14,
+                     color=NEUTRAL_COLOR)
+        ax.set_xticks(orders)
+        ax.grid(axis="y", color="lightgrey", linewidth=0.5)
+        ax.set_axisbelow(True)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+
+        if show:
+            plt.tight_layout()
+            plt.show()
+            plt.close(ax.get_figure())
+
+        return ax
+
 def plot_lines(df, title=None, xTitle=None, yTitle=None, secondary_y=None, secondary_y_title=None,
                 ax=None, show=True):
 

@@ -2,11 +2,12 @@ import numpy as np
 
 class CDS:
 
-    def __init__(self, recovery, zcb, cum_default, num_names, arrears):
+    def __init__(self, recovery, zcb, cum_default, num_names, arrears, notional):
         self.LGD = 1 - recovery
         self.zcb = zcb
         self.cum_default = cum_default
         self.num_names = num_names
+        self.notional = notional
         self.arrears = arrears
 
     def default_indicator(self):
@@ -14,19 +15,23 @@ class CDS:
 
     def survival_indicator(self):
         return self.cum_default == 0
+
+    def notional_premium(self):
+        notional_premium = np.full_like(self.cum_default, fill_value=self.num_names) - self.cum_default
+        return notional_premium * self.notional
     
     def premium_leg(self, kth_to_def):
-        survival = self.survival_indicator()
-        if kth_to_def==1:
-            pl = survival @ (self.arrears * self.zcb)
-            return np.mean(pl)
+        mask = (self.cum_default < kth_to_def)
+        notional_premium = self.notional_premium()
+        pl = mask * notional_premium @ (self.arrears * self.zcb)
+        return float(np.mean(pl))
 
     def default_leg(self, kth_to_def):
-        survival = self.survival_indicator()
-        default_idx = np.where(survival.any(axis=1), survival.argmax(axis=1), -1)
-        if kth_to_def==1:
-            dl = self.LGD * self.zcb[default_idx] * kth_to_def/self.num_names
-            return np.mean(dl)
+        mask = (self.cum_default >= kth_to_def)
+        triggered = mask.any(axis=1)
+        kth_default_idx = np.where(triggered, mask.argmax(axis=1), -1)
+        dl = self.LGD * self.zcb[kth_default_idx] * triggered * self.notional
+        return float(np.mean(dl))
 
     def fair_basket_spread(self, kth_to_def):
         pl = self.premium_leg(kth_to_def)
