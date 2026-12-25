@@ -156,28 +156,38 @@ def plot_fair_basket_spreads(fair_spread, ax=None, show=True):
 
         fair_spread : mapping of kth_to_def (int) -> fair basket spread
                       (decimal, e.g. 0.0464 for 464 bps), as produced by
-                      `CDS.fair_basket_spread`.
+                      `CDS.fair_basket_spread`, for a single scenario; or a
+                      mapping of scenario name -> that per-kth_to_def
+                      mapping (e.g. "Base" vs. stressed scenarios), to
+                      overlay several scenarios on the same axes.
         """
         import matplotlib.pyplot as plt
 
-        orders = list(fair_spread.keys())
-        spreads_bps = [fair_spread[k] * 10**4 for k in orders]
+        is_multi_scenario = any(isinstance(v, dict) for v in fair_spread.values())
+        scenarios = fair_spread if is_multi_scenario else {"Fair basket spread": fair_spread}
 
         if ax is None:
             _, ax = plt.subplots(figsize=(8, 5))
 
-        ax.plot(orders, spreads_bps, marker="o", markersize=4, linewidth=1.5,
-                color=PALETTE[0])
+        all_orders = set()
+        for i, (scenario_name, spreads) in enumerate(scenarios.items()):
+            orders = list(spreads.keys())
+            all_orders.update(orders)
+            spreads_bps = [spreads[k] * 10**4 for k in orders]
+            ax.plot(orders, spreads_bps, marker="o", markersize=4, linewidth=1.5,
+                    label=scenario_name, color=PALETTE[i % len(PALETTE)])
 
         ax.set_xlabel("k-th to default")
         ax.set_ylabel("Fair basket spread (bps)")
         ax.set_title("Fair Basket Spread by Default Order", loc="left", fontsize=14,
                      color=NEUTRAL_COLOR)
-        ax.set_xticks(orders)
+        ax.set_xticks(sorted(all_orders))
         ax.grid(axis="y", color="lightgrey", linewidth=0.5)
         ax.set_axisbelow(True)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
+        if is_multi_scenario:
+            ax.legend(loc="best", frameon=False)
 
         if show:
             plt.tight_layout()

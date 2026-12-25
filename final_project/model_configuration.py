@@ -31,3 +31,8 @@ class ModelConfiguration:
         self.t2d_floor = config.getfloat("model", "t2d_floor")
         self.basket_size = config.getint("model", "basket_size")
         self.notional = config.getfloat("model", "notional")
+
+        # stress params
+        self.correlation_shift = config.getfloat("stress", "correlation_shift")
+        self.credit_shift = config.getfloat("stress", "credit_shift")
+        self.recovery_shift = config.getfloat("stress", "recovery_shift")
