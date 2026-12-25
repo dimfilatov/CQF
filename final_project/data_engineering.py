@@ -205,7 +205,8 @@ class DataEngineering:
         plt.show()
         plt.close()
 
-    def nearest_correlation_matrix(self, corr: np.ndarray, eigenvalue_floor: float) -> np.ndarray:
+    @staticmethod
+    def nearest_correlation_matrix(corr: np.ndarray, eigenvalue_floor: float) -> np.ndarray:
         """Repair a non-PSD correlation matrix by flooring its eigenvalues.
 
         Args:
@@ -227,7 +228,8 @@ class DataEngineering:
         repaired = (repaired + repaired.T) / 2
         return repaired
 
-    def cholesky_decomposition(self, corr: np.ndarray, eigenvalue_threshold: float = 1e-8) -> np.ndarray:
+    @staticmethod
+    def cholesky_decomposition(corr: np.ndarray, eigenvalue_threshold: float = 1e-8) -> np.ndarray:
         """Compute the Cholesky factor of a correlation matrix, repairing it first if needed.
 
         The minimum eigenvalue of `corr` is checked against `eigenvalue_threshold`:
@@ -251,7 +253,7 @@ class DataEngineering:
                 f"Correlation matrix is not PSD (min eigenvalue={min_eigenvalue:.2e}); "
                 f"repairing with eigenvalue floor={eigenvalue_threshold:.2e}."
             )
-            corr_psd = self.nearest_correlation_matrix(corr, eigenvalue_threshold)
+            corr_psd = DataEngineering.nearest_correlation_matrix(corr, eigenvalue_threshold)
 
         return np.linalg.cholesky(corr_psd)
 

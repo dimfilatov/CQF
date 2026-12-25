@@ -26,7 +26,6 @@ class CreditCurve:
                 recursive_term += zcb[n] * (self.LGD * p[n-1] - (self.LGD + time_delta[n] * s_N) * p[n] )
             p_N = p[N-1] * self.LGD/(self.LGD + dt_N * s_N) + recursive_term/(zcb[N]*(self.LGD + dt_N * s_N))
             p.append(float(p_N))
-            print(p)
         return p
 
     @staticmethod
