@@ -15,6 +15,7 @@ import pandas as pd
 from cds import CDS
 from credit import CreditCurve
 from data_engineering import DataEngineering
+from hazard_rate import HazardRate
 from simulation_engine import SimulationEngine
 
 
@@ -219,3 +220,135 @@ def price_basket(
         "stressed_corr": stressed_corr,
         **curves,
     }
+
+
+def long_term_hazard_rate(cum_hazard, maturity):
+    """Long-run (time-averaged) hazard rate per name, used as the
+    mean-reversion level ('mu') of the Part 3 hazard-rate SDE.
+
+    Since `cum_hazard[name]` is the cumulative hazard integral up to each
+    tenor, `cum_hazard[name][-1] / maturity` is exactly the time-average of
+    the piecewise-constant bootstrapped hazard rate over [0, maturity].
+
+    Args:
+        cum_hazard (dict): name -> cumulative hazard array aligned with
+            `cds_tenors[1:]` (Part 1 bootstrap, see `bootstrap_credit_curves`).
+        maturity (float): horizon (years) the cumulative hazard was built over.
+
+    Returns:
+        dict: name -> long-run mean hazard rate (float).
+    """
+    return {name: float(h[-1]) / maturity for name, h in cum_hazard.items()}
+
+
+def _mtm_curve_from_cum_hazard(
+    config, recovery, zcb_linear, cds_tenors, num_names, corr, optimal_nu, cum_hazard, fair_spread, protection_buyer=True
+):
+    """Simulate correlated default times from `cum_hazard` and mark a basket
+    CDS with contractual spreads fixed at `fair_spread` to market, for every
+    k-th-to-default order and every arrear in `cds_tenors`. Used by
+    `simulate_hazard_rate_mtm_paths` to reprice the basket along each
+    simulated hazard-rate path while holding the traded spread fixed.
+    """
+    simulation = simulate_defaults(config, corr, optimal_nu, cum_hazard, cds_tenors)
+    cds = CDS(
+        recovery=recovery,
+        zcb=zcb_linear[1:],
+        cum_default=simulation["cum_default"],
+        num_names=num_names,
+        arrears=config.arrears,
+        notional=config.notional,
+        cds_tenors=cds_tenors,
+    )
+    mtm_curve = {(k, t): cds.mtm(fair_spread[k], k, t, protection_buyer) for k in fair_spread for t in cds_tenors[1:]}
+    mtm_curve.update({(k, 0): cds.mtm(fair_spread[k], k, 0, protection_buyer) for k in fair_spread})
+    return mtm_curve
+
+
+def simulate_hazard_rate_mtm_paths(
+    config, recovery, zcb_linear, cds_tenors, num_names, corr, optimal_nu, hazard_rates, cum_hazard, fair_spread
+):
+    """Project extension: simulate each name's hazard rate forward as a
+    mean-reverting process, derive its cumulative hazard, and reprice the
+    kth-to-default basket CDS (holding the Part 1 base-case `fair_spread`
+    fixed) along every simulated path -- turning the single, deterministic
+    Part 1 MtM curve into a distribution of simulated MtM "paths" per
+    k-th-to-default order, driven by hazard-rate uncertainty.
+
+    Each name's starting level (`lam_0`) is its own short-end bootstrapped
+    hazard rate (`hazard_rates[name][0]`) and its mean-reversion level
+    (`mu`) is its long-run time-averaged hazard rate (`long_term_hazard_rate`,
+    from the Part 1 `cum_hazard`); `theta`/`sigma` are shared across names
+    (config.cfg, [hazard_rate_sim]).
+
+    Args:
+        config (ModelConfiguration): loaded model configuration (uses
+            `yahoo_symbols`, `random_state`, `arrears`, `basket_size`,
+            `hazard_theta`, `hazard_sigma`, `hazard_dt`, `hazard_n_paths`,
+            plus whatever `simulate_defaults`/`CDS` need).
+        recovery (float): recovery rate assumption (same one `fair_spread`
+            was priced under, i.e. the Part 1 base case).
+        zcb_linear (np.ndarray): discount factors aligned with `cds_tenors`.
+        cds_tenors (np.ndarray): arrear grid (years), from 0; its last value
+            is used as the hazard-rate simulation horizon.
+        num_names (int): number of names in the basket.
+        corr (pd.DataFrame or np.ndarray): default correlation matrix (Part
+            1 base case).
+        optimal_nu (int): t-copula degrees of freedom (ignored for the
+            Gaussian copula).
+        hazard_rates (dict): name -> bootstrapped piecewise-constant hazard
+            rate array (Part 1), used for each name's starting level.
+        cum_hazard (dict): name -> bootstrapped cumulative hazard array
+            (Part 1), used to derive each name's long-run mean.
+        fair_spread (dict): kth_to_def -> fair basket spread (Part 1 base
+            case), held fixed as the contractual spread being marked to
+            market along every simulated path.
+
+    Returns:
+        dict: "mu" (name -> long-run mean hazard rate), "t_grid" (the
+            hazard-rate SDE's own (finer, `hazard_dt`-spaced) simulation
+            grid), "hazard_paths" (name -> array (n_paths, len(t_grid)) of
+            simulated hazard-rate paths), "mtm_paths" (kth_to_def -> array
+            (n_paths, len(cds_tenors)) of simulated MtM term structures --
+            one row per simulated hazard-rate scenario -- with cumulative
+            hazard read off `t_grid` at each `cds_tenors` arrear via
+            `HazardRate.cumulative_hazard`'s time mask).
+    """
+    maturity = float(cds_tenors[-1])
+    dt = config.hazard_dt
+    n_paths = config.hazard_n_paths
+    mu = long_term_hazard_rate(cum_hazard, maturity)
+
+    hazard_paths = {}
+    cum_hazard_paths = {}
+    t_grid = None
+    for name in config.yahoo_symbols:
+        model = HazardRate(
+            lam_0=hazard_rates[name][0],
+            mu=mu[name],
+            theta=config.hazard_theta,
+            sigma=config.hazard_sigma,
+            seed=config.random_state,
+        )
+        paths = model.simulate_hazard_rate(T=maturity, N=n_paths, dt=dt)
+        hazard_paths[name] = paths
+        if t_grid is None:
+            t_grid = np.arange(paths.shape[1]) * dt
+        # Read the cumulative hazard off the (finer, daily) simulation grid
+        # at each CDS arrear tenor via HazardRate.cumulative_hazard's time mask.
+        cum_hazard_paths[name] = np.column_stack(
+            [model.cumulative_hazard(dt, paths, t)[:, int(round(t / dt))] for t in cds_tenors[1:]]
+        )
+
+    mtm_paths = {k: np.empty((n_paths, len(cds_tenors))) for k in fair_spread}
+    for j in range(n_paths):
+        cum_hazard_scenario = {name: cum_hazard_paths[name][j] for name in config.yahoo_symbols}
+        mtm_curve = _mtm_curve_from_cum_hazard(
+            config, recovery, zcb_linear, cds_tenors, num_names, corr, optimal_nu, cum_hazard_scenario, fair_spread
+        )
+        for k in fair_spread:
+            mtm_paths[k][j, 0] = mtm_curve[(k, 0)]
+            for idx, t in enumerate(cds_tenors[1:], start=1):
+                mtm_paths[k][j, idx] = mtm_curve[(k, t)]
+
+    return {"mu": mu, "t_grid": t_grid, "hazard_paths": hazard_paths, "mtm_paths": mtm_paths}

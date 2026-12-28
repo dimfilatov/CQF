@@ -240,6 +240,110 @@ def plot_mtm_curve(mtm_curve, protection_buyer=True, ax=None, show=True):
 
         return ax
 
+def plot_hazard_rate_paths(hazard_paths, t_grid, mu=None, show=True):
+    """Plot simulated mean-reverting hazard-rate paths (project extension),
+    one subplot per name, each overlaying every simulated path.
+
+    Args:
+        hazard_paths (dict): name -> array (n_paths, len(t_grid)) of
+            simulated hazard-rate paths, as produced by
+            `pipeline.simulate_hazard_rate_mtm_paths`.
+        t_grid (array-like): simulation time grid (years), shared across names.
+        mu (dict): optional name -> long-run mean hazard rate, plotted as a
+            dashed horizontal reference line per subplot.
+        show (bool): whether to call plt.show() after building the grid.
+
+    Returns:
+        matplotlib.figure.Figure: the figure containing the grid of subplots.
+    """
+    import matplotlib.pyplot as plt
+
+    names = list(hazard_paths.keys())
+    num_columns = min(3, len(names))
+    num_rows = (len(names) + num_columns - 1) // num_columns
+    fig, axes = plt.subplots(num_rows, num_columns, figsize=(5 * num_columns, 4 * num_rows), squeeze=False)
+    axes = axes.flatten()
+
+    for i, name in enumerate(names):
+        ax = axes[i]
+        paths = np.asarray(hazard_paths[name]) * 100
+        for path in paths:
+            ax.plot(t_grid, path, color=PALETTE[i % len(PALETTE)], linewidth=0.7, alpha=0.3)
+        if mu is not None:
+            ax.axhline(mu[name] * 100, color=NEUTRAL_COLOR, linestyle="--", linewidth=1.2,
+                       label="Long-run mean (mu)")
+            ax.legend(loc="best", frameon=False)
+        ax.set_title(name, loc="left", fontsize=12, color=NEUTRAL_COLOR)
+        ax.set_xlabel("Time (years)")
+        ax.set_ylabel("Hazard rate (%)")
+        ax.grid(axis="y", color="lightgrey", linewidth=0.5)
+        ax.set_axisbelow(True)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+
+    for j in range(len(names), len(axes)):
+        fig.delaxes(axes[j])
+
+    fig.suptitle("Simulated Mean-Reverting Hazard Rate Paths by Name")
+    plt.tight_layout()
+    if show:
+        plt.show()
+        plt.close(fig)
+
+    return fig
+
+def plot_mtm_paths(mtm_paths, cds_tenors, protection_buyer=True, show=True):
+    """Plot simulated basket-CDS MtM paths (project extension), one subplot
+    per k-th-to-default order, each overlaying every simulated hazard-rate
+    scenario's MtM term structure.
+
+    Args:
+        mtm_paths (dict): kth_to_def -> array (n_paths, len(cds_tenors)) of
+            simulated MtM paths, as produced by
+            `pipeline.simulate_hazard_rate_mtm_paths`.
+        cds_tenors (array-like): arrear grid (years), from 0, shared across
+            all MtM paths.
+        protection_buyer (bool): only used for the y-axis label, to indicate
+            which side of the trade the plotted MtM is seen from.
+        show (bool): whether to call plt.show() after building the grid.
+
+    Returns:
+        matplotlib.figure.Figure: the figure containing the grid of subplots.
+    """
+    import matplotlib.pyplot as plt
+
+    orders = sorted(mtm_paths.keys())
+    num_columns = min(3, len(orders))
+    num_rows = (len(orders) + num_columns - 1) // num_columns
+    fig, axes = plt.subplots(num_rows, num_columns, figsize=(5 * num_columns, 4 * num_rows), squeeze=False)
+    axes = axes.flatten()
+
+    side = "protection buyer" if protection_buyer else "protection seller"
+    for i, kth_to_def in enumerate(orders):
+        ax = axes[i]
+        paths = np.asarray(mtm_paths[kth_to_def]) * 10**4
+        for path in paths:
+            ax.plot(cds_tenors, path, color=PALETTE[i % len(PALETTE)], linewidth=0.7, alpha=0.3)
+        ax.axhline(0, color=NEUTRAL_COLOR, linewidth=0.8)
+        ax.set_title(f"{kth_to_def}-th to default", loc="left", fontsize=12, color=NEUTRAL_COLOR)
+        ax.set_xlabel("Time (years)")
+        ax.set_ylabel(f"MtM, {side} (bps of notional)")
+        ax.grid(axis="y", color="lightgrey", linewidth=0.5)
+        ax.set_axisbelow(True)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+
+    for j in range(len(orders), len(axes)):
+        fig.delaxes(axes[j])
+
+    fig.suptitle("Simulated MtM Paths by k-th to Default (Stochastic Hazard Rate)")
+    plt.tight_layout()
+    if show:
+        plt.show()
+        plt.close(fig)
+
+    return fig
+
 def plot_lines(df, title=None, xTitle=None, yTitle=None, secondary_y=None, secondary_y_title=None,
                 ax=None, show=True):
 
