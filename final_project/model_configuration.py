@@ -36,3 +36,10 @@ class ModelConfiguration:
         self.correlation_shift = config.getfloat("stress", "correlation_shift")
         self.credit_shift = config.getfloat("stress", "credit_shift")
         self.recovery_shift = config.getfloat("stress", "recovery_shift")
+
+        # hazard-rate simulation params (project extension): theta/sigma are
+        # shared across names; mu is computed per name in Part 1 instead.
+        self.hazard_theta = config.getfloat("hazard_rate_sim", "theta")
+        self.hazard_sigma = config.getfloat("hazard_rate_sim", "sigma")
+        self.hazard_dt = 1 / config.getint("hazard_rate_sim", "n_steps")
+        self.hazard_n_paths = config.getint("hazard_rate_sim", "n_paths")

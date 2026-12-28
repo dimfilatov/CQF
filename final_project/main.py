@@ -4,8 +4,8 @@ import pandas as pd
 import numpy as np
 from model_configuration import ModelConfiguration
 from zcb import ZCBCurve
-from pipeline import price_basket
-from utils import plot_default_probability_comparison, plot_hazard_rate_curves, plot_survival_curves, plot_lines, plot_fair_basket_spreads, plot_mtm_curve
+from pipeline import price_basket, simulate_hazard_rate_mtm_paths
+from utils import plot_default_probability_comparison, plot_hazard_rate_curves, plot_survival_curves, plot_lines, plot_fair_basket_spreads, plot_mtm_curve, plot_hazard_rate_paths, plot_mtm_paths
 
 config_path = "config.cfg"
 zcb_path = "data/zcb.csv"
@@ -92,6 +92,11 @@ print(f"Optimal degrees of freedom (CML): {optimal_nu}")
 base = price_basket(
     config, credit, credit_m, zcb_linear, cds_tenors, num_names, corr, optimal_nu
 )
+# Saved per name for reuse in the Part 3 project extension: `hazard_rates`
+# (Part 1's piecewise-constant bootstrap) supplies each name's starting
+# ("today") hazard rate level, and `cum_hazard` supplies each name's
+# long-run (time-averaged) mean hazard rate -- see
+# `pipeline.long_term_hazard_rate` / `pipeline.simulate_hazard_rate_mtm_paths`.
 hazard_rates = base["hazard_rates"]
 survival_probabilities = base["survival_probabilities"]
 default_probabilities = base["default_probabilities"]
@@ -156,6 +161,37 @@ for scenario_name, overrides in stress_scenarios.items():
     print(f"[{scenario_name}] fair basket spreads (bps): {spreads_bps}")
 
 plot_fair_basket_spreads(scenario_fair_spreads)
+
+
+#####################################
+# Part 3: Project extension -- stochastic hazard-rate paths & basket MtM
+#####################################
+# Part 1 priced the basket off a single, deterministic (bootstrap-implied)
+# hazard rate curve per name. Here each name's hazard rate is instead
+# simulated forward as a mean-reverting (Ornstein-Uhlenbeck) process,
+#     d(lambda) = theta * (mu - lambda) dt + sigma dW,
+# with mu = that name's Part 1 long-run (time-averaged) hazard rate, and
+# theta (speed of mean reversion) / sigma (instantaneous volatility) shared
+# across names (config.cfg, [hazard_rate_sim]). Every simulated hazard-rate
+# path is turned into a cumulative hazard curve and fed back into the same
+# copula-based default-time simulation and kth-to-default basket pricer as
+# Part 1 -- holding the Part 1 base-case fair spread fixed as the
+# contractual spread -- producing one simulated MtM "path" per scenario,
+# per k-th-to-default order.
+hazard_extension = simulate_hazard_rate_mtm_paths(
+    config, config.recovery, zcb_linear, cds_tenors, num_names, corr, optimal_nu,
+    hazard_rates, cum_hazard, fair_spread,
+)
+long_term_mu = hazard_extension["mu"]
+hazard_rate_paths = hazard_extension["hazard_paths"]
+mtm_paths = hazard_extension["mtm_paths"]
+
+print("Long-term (time-averaged) hazard rate per name, used as mu:")
+for name, mu_name in long_term_mu.items():
+    print(f"  {name}: {mu_name * 10**4:.1f} bps")
+
+plot_hazard_rate_paths(hazard_rate_paths, hazard_extension["t_grid"], mu=long_term_mu)
+plot_mtm_paths(mtm_paths, cds_tenors)
 
 
 ##############
