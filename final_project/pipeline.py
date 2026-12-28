@@ -101,9 +101,13 @@ def simulate_defaults(config, corr, optimal_nu, cum_hazard, cds_tenors):
         cds_tenors (np.ndarray): arrear grid (years), starting at 0.
 
     Returns:
-        tuple: (cum_default, default_freq) -- cumulative default count
-            across names (shape n_simulations x len(cds_tenors[1:])), and
-            per-name simulated default frequency per arrear.
+        dict: "cum_default" (cumulative default count across names, shape
+            n_simulations x len(cds_tenors[1:])), "default_freq" (per-name
+            simulated default frequency per arrear), "u_sim" (simulated
+            copula uniforms, shape n_simulations x num_names) and "chol"
+            (Cholesky factor of the correlation matrix actually used) --
+            the latter two are only needed for dependence-structure
+            diagnostics (e.g. simulated-vs-historical scatter checks).
     """
     chol = DataEngineering.cholesky_decomposition(np.asarray(corr))
     sim_engine = SimulationEngine(
@@ -132,7 +136,7 @@ def simulate_defaults(config, corr, optimal_nu, cum_hazard, cds_tenors):
         default_freq[name] = sim_engine.default_frequency(default[name])
 
     cum_default = SimulationEngine.cumulative_default_count(default)
-    return cum_default, default_freq
+    return {"cum_default": cum_default, "default_freq": default_freq, "u_sim": u_sim, "chol": chol}
 
 
 def price_basket(
@@ -180,28 +184,38 @@ def price_basket(
             `CDS` instance used, reusable e.g. for per-name repricing
             validation), plus the bootstrap diagnostics
             ("hazard_rates", "survival_probabilities",
-            "default_probabilities", "cum_hazard") and "default_freq".
+            "default_probabilities", "cum_hazard"), the simulation
+            diagnostics ("default_freq", "u_sim", "chol" -- the latter two
+            for dependence-structure checks), and "stressed_corr" (the
+            correlation matrix actually used, after `correlation_shift`).
     """
     recovery = config.recovery + recovery_shift
     curves = bootstrap_credit_curves(credit_df, credit_m, zcb_linear, cds_tenors, recovery, credit_shift)
     stressed_corr = stress_correlation(corr, correlation_shift)
-    cum_default, default_freq = simulate_defaults(
+    simulation = simulate_defaults(
         config, stressed_corr, optimal_nu, curves["cum_hazard"], cds_tenors
     )
 
     cds = CDS(
         recovery=recovery,
         zcb=zcb_linear[1:],
-        cum_default=cum_default,
+        cum_default=simulation["cum_default"],
         num_names=num_names,
         arrears=config.arrears,
         notional=config.notional,
+        cds_tenors=cds_tenors,
     )
     fair_spread = {k: cds.fair_basket_spread(k) for k in range(1, config.basket_size + 1)}
-
+    mtm_curve = {(k, t): cds.mtm(fair_spread[k], k, t, True) for k in range(1, config.basket_size + 1) for t in cds_tenors[1:]}
+    mtm_curve.update({(k, 0): cds.mtm(fair_spread[k], k, 0, True) for k in range(1, config.basket_size + 1)})
+    
     return {
         "fair_spread": fair_spread,
         "cds": cds,
-        "default_freq": default_freq,
+        "mtm_curve": mtm_curve,
+        "default_freq": simulation["default_freq"],
+        "u_sim": simulation["u_sim"],
+        "chol": simulation["chol"],
+        "stressed_corr": stressed_corr,
         **curves,
     }

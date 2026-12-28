@@ -1,10 +1,11 @@
 from data_engineering import DataEngineering
+import copy
 import pandas as pd
 import numpy as np
 from model_configuration import ModelConfiguration
 from zcb import ZCBCurve
 from pipeline import price_basket
-from utils import plot_default_probability_comparison, plot_hazard_rate_curves, plot_survival_curves, plot_lines, plot_fair_basket_spreads
+from utils import plot_default_probability_comparison, plot_hazard_rate_curves, plot_survival_curves, plot_lines, plot_fair_basket_spreads, plot_mtm_curve
 
 config_path = "config.cfg"
 zcb_path = "data/zcb.csv"
@@ -94,9 +95,12 @@ base = price_basket(
 hazard_rates = base["hazard_rates"]
 survival_probabilities = base["survival_probabilities"]
 default_probabilities = base["default_probabilities"]
+cum_hazard = base["cum_hazard"]
 default_freq = base["default_freq"]
+u_sim = base["u_sim"]
 cds = base["cds"]
 fair_spread = base["fair_spread"]
+mtm_curve = base["mtm_curve"]
 
 # Plot hazard rate and survival curves for all names together
 # plot_hazard_rate_curves(hazard_rates, cds_tenors)
@@ -110,6 +114,11 @@ plot_default_probability_comparison(default_probabilities, default_freq, cds_ten
 for kth_to_def, spread in fair_spread.items():
     print(f"Fair basket spread for {kth_to_def}-th to default: {spread}")
 
+# for (kth_to_def, t), mtm in mtm_curve.items():
+#     print(f"MTM for {kth_to_def}-th to default at time {t}: {mtm}")
+
+plot_mtm_curve(mtm_curve)
+
 
 #####################################
 # Part 2: Stress testing
@@ -119,16 +128,28 @@ for kth_to_def, spread in fair_spread.items():
 # itself is defined once (in pipeline.py) and is never re-implemented or
 # hand-edited per scenario. Add/remove entries here (or combine several
 # overrides in one entry) to change what gets stress tested.
+#
+# Stress scenarios are priced at a higher simulation count than the Q4
+# base case, since the correlation shift in particular moves the tail
+# (higher-order default) spreads, which converge more slowly. "Base" is
+# re-priced here at the same simulation count so every line in the
+# comparison plot shares the same Monte Carlo noise level.
+stress_config = copy.copy(config)
+#stress_config.n_simulations = 500_000
+
 stress_scenarios = {
     "Correlation stress": {"correlation_shift": config.correlation_shift},
     "Credit spread stress": {"credit_shift": config.credit_shift},
     "Recovery stress": {"recovery_shift": config.recovery_shift},
 }
 
-scenario_fair_spreads = {"Base": fair_spread}
+base_stress = price_basket(
+    stress_config, credit, credit_m, zcb_linear, cds_tenors, num_names, corr, optimal_nu
+)
+scenario_fair_spreads = {"Base": base_stress["fair_spread"]}
 for scenario_name, overrides in stress_scenarios.items():
     result = price_basket(
-        config, credit, credit_m, zcb_linear, cds_tenors, num_names, corr, optimal_nu, **overrides
+        stress_config, credit, credit_m, zcb_linear, cds_tenors, num_names, corr, optimal_nu, **overrides
     )
     scenario_fair_spreads[scenario_name] = result["fair_spread"]
     spreads_bps = {k: round(v * 10**4, 1) for k, v in result["fair_spread"].items()}
@@ -155,7 +176,7 @@ plot_fair_basket_spreads(scenario_fair_spreads)
 # (with the same recovery assumption) can be reused here directly.
 
 fair_spreads = {
-    ticker: cds.fair_spread(p, zcb_linear, cds_tenors)
+    ticker: cds.fair_spread(p, zcb_linear)
     for ticker, p in survival_probabilities.items()
 }
 
