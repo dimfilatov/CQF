@@ -196,6 +196,50 @@ def plot_fair_basket_spreads(fair_spread, ax=None, show=True):
 
         return ax
 
+def plot_mtm_curve(mtm_curve, protection_buyer=True, ax=None, show=True):
+        """Plot the mark-to-market profile (one line per k-th-to-default
+        order) against time.
+
+        mtm_curve : mapping of (kth_to_def, t) -> MtM, as produced by
+                    `CDS.mtm` for every k-th-to-default order and every
+                    arrear `t` (e.g. `base["mtm_curve"]` from `price_basket`).
+        protection_buyer : only used for the y-axis label, to indicate
+                    which side of the trade the plotted MtM is seen from.
+        """
+        import matplotlib.pyplot as plt
+
+        orders = sorted({k for k, _ in mtm_curve})
+
+        if ax is None:
+            _, ax = plt.subplots(figsize=(8, 5))
+
+        for i, kth_to_def in enumerate(orders):
+            points = sorted((t, mtm) for (k, t), mtm in mtm_curve.items() if k == kth_to_def)
+            times = [t for t, _ in points]
+            values = [mtm * 10**4 for _, mtm in points]
+            ax.plot(times, values, marker="o", markersize=4, linewidth=1.5,
+                    label=f"{kth_to_def}-th to default", color=PALETTE[i % len(PALETTE)])
+
+        ax.axhline(0, color=NEUTRAL_COLOR, linewidth=0.8)
+        ax.set_xlabel("Time (years)")
+        side = "protection buyer" if protection_buyer else "protection seller"
+        ax.set_ylabel(f"MtM, {side} (bps of notional)")
+        ax.set_title("Mark-to-Market Profile by k-th to Default", loc="left", fontsize=14,
+                     color=NEUTRAL_COLOR)
+        ax.grid(axis="y", color="lightgrey", linewidth=0.5)
+        ax.set_axisbelow(True)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        if len(orders) > 1:
+            ax.legend(loc="best", frameon=False)
+
+        if show:
+            plt.tight_layout()
+            plt.show()
+            plt.close(ax.get_figure())
+
+        return ax
+
 def plot_lines(df, title=None, xTitle=None, yTitle=None, secondary_y=None, secondary_y_title=None,
                 ax=None, show=True):
 
