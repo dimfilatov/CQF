@@ -12,9 +12,13 @@ class ModelConfiguration:
         config.read(self.config_path)
 
         # data params
-        self.yahoo_symbols = ast.literal_eval(
-            config.get("data", "yahoo_symbols")
+        self.names = ast.literal_eval(
+            config.get("data", "names")
         )
+        # Counterparty ticker (its own row in spread.csv): the entity whose
+        # own default risk -- distinct from the basket reference names in
+        # `names` -- drives the CVA marginal PD/LGD, see `cva.CVA`.
+        self.cty = config.get("data", "cty")
         self.start_date = config.get("data", "start_date")
         self.end_date = config.get("data", "end_date")
         self.close_price = config.get("data", "close_price")
