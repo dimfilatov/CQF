@@ -4,8 +4,10 @@ import pandas as pd
 import numpy as np
 from model_configuration import ModelConfiguration
 from zcb import ZCBCurve
-from pipeline import price_basket, simulate_hazard_rate_mtm_paths
-from utils import plot_default_probability_comparison, plot_hazard_rate_curves, plot_survival_curves, plot_lines, plot_fair_basket_spreads, plot_mtm_curve, plot_hazard_rate_paths, plot_mtm_paths
+from pipeline import price_basket, simulate_hazard_rate_paths, simulate_mtm_paths
+from utils import plot_default_probability_comparison, plot_hazard_rate_curves, plot_survival_curves, plot_lines, plot_fair_basket_spreads, plot_mtm_curve, plot_hazard_rate_paths, plot_mtm_paths, plot_epe_profiles
+from cva import CVA
+
 
 config_path = "config.cfg"
 zcb_path = "data/zcb.csv"
@@ -18,7 +20,7 @@ zcb_m = zcb.columns.astype(int).tolist()
 zcb = zcb.iloc[0].astype(float).tolist()
 credit_m = credit.columns[1:].astype(int).tolist()
 cds_tenors = np.arange(config.maturity+config.arrears, step=config.arrears)
-num_names = credit.shape[0]
+num_names = len(config.names)
 
 #####################################
 # Part 1
@@ -46,7 +48,7 @@ data_engineering= DataEngineering(
 )
 
 # Step 1: Return Data
-for symbol in config.yahoo_symbols:
+for symbol in config.names:
     data_engineering.load_data(symbol)
     returns = data_engineering.create_returns(symbol)
 
@@ -96,7 +98,11 @@ base = price_basket(
 # (Part 1's piecewise-constant bootstrap) supplies each name's starting
 # ("today") hazard rate level, and `cum_hazard` supplies each name's
 # long-run (time-averaged) mean hazard rate -- see
-# `pipeline.long_term_hazard_rate` / `pipeline.simulate_hazard_rate_mtm_paths`.
+# `pipeline.long_term_hazard_rate` / `pipeline.simulate_hazard_rate_paths`.
+# `survival_probabilities` also includes the counterparty (`config.cty`,
+# e.g. "C"), bootstrapped alongside the basket reference names -- it is
+# not used by the basket default simulation, only later by `cva.CVA` for
+# the counterparty's own marginal PD/LGD.
 hazard_rates = base["hazard_rates"]
 survival_probabilities = base["survival_probabilities"]
 default_probabilities = base["default_probabilities"]
@@ -113,8 +119,13 @@ mtm_curve = base["mtm_curve"]
 
 # Validation step
 # Compare, per name, the bootstrapped (implied) cumulative default probability
-# term structure against the Monte-Carlo-simulated default frequency term structure.
-plot_default_probability_comparison(default_probabilities, default_freq, cds_tenors[1:])
+# term structure against the Monte-Carlo-simulated default frequency term
+# structure. Only meaningful for the basket reference names (`config.names`)
+# -- `default_probabilities` also includes the counterparty (`config.cty`),
+# which isn't simulated (`default_freq` only has basket-name entries, see
+# `pipeline.simulate_defaults`), so it's excluded here.
+basket_default_probabilities = {name: default_probabilities[name] for name in config.names}
+plot_default_probability_comparison(basket_default_probabilities, default_freq, cds_tenors[1:])
 
 for kth_to_def, spread in fair_spread.items():
     print(f"Fair basket spread for {kth_to_def}-th to default: {spread}")
@@ -178,13 +189,14 @@ plot_fair_basket_spreads(scenario_fair_spreads)
 # Part 1 -- holding the Part 1 base-case fair spread fixed as the
 # contractual spread -- producing one simulated MtM "path" per scenario,
 # per k-th-to-default order.
-hazard_extension = simulate_hazard_rate_mtm_paths(
-    config, config.recovery, zcb_linear, cds_tenors, num_names, corr, optimal_nu,
-    hazard_rates, cum_hazard, fair_spread,
-)
+hazard_extension = simulate_hazard_rate_paths(config, cds_tenors, hazard_rates, cum_hazard)
 long_term_mu = hazard_extension["mu"]
 hazard_rate_paths = hazard_extension["hazard_paths"]
-mtm_paths = hazard_extension["mtm_paths"]
+cum_hazard_paths = hazard_extension["cum_hazard_paths"]
+mtm_paths = simulate_mtm_paths(
+    config, config.recovery, zcb_linear, cds_tenors, num_names, corr, optimal_nu,
+    cum_hazard_paths, fair_spread,
+)
 
 print("Long-term (time-averaged) hazard rate per name, used as mu:")
 for name, mu_name in long_term_mu.items():
@@ -192,6 +204,27 @@ for name, mu_name in long_term_mu.items():
 
 plot_hazard_rate_paths(hazard_rate_paths, hazard_extension["t_grid"], mu=long_term_mu)
 plot_mtm_paths(mtm_paths, cds_tenors)
+
+#####################################
+# Part 3 (cont.): CVA against the counterparty
+#####################################
+# The simulated MtM paths above are the trade's own exposure (driven by
+# the basket reference names' default risk); the counterparty's default
+# risk is a separate credit entity (config.cty, e.g. "C"), whose own
+# bootstrapped survival probability (Part 1, `bootstrap_credit_curves`)
+# supplies PD_cty for the CVA formula. The counterparty's recovery is
+# assumed equal to the basket reference names' (config.recovery), since
+# both were bootstrapped under the same recovery assumption in Part 1.
+sp = survival_probabilities[config.cty]
+cva = CVA(mtm_paths, config.recovery, zcb_linear, total_notional=num_names * config.notional)
+
+cva_bps_by_kth_to_def = cva.cva_bps(sp)
+for kth_to_def, value_bps in cva_bps_by_kth_to_def.items():
+    print(f"CVA for {kth_to_def}-th to default (counterparty {config.cty}): {value_bps:.2f} bps")
+
+epe_profiles = cva.epe_profiles()
+plot_epe_profiles(epe_profiles, cds_tenors)
+
 
 
 ##############

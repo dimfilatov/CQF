@@ -240,6 +240,46 @@ def plot_mtm_curve(mtm_curve, protection_buyer=True, ax=None, show=True):
 
         return ax
 
+def plot_epe_profiles(epe_profiles, cds_tenors, ax=None, show=True):
+        """Plot the expected positive exposure (EPE) profile -- one line per
+        k-th-to-default order -- against time.
+
+        epe_profiles : mapping of kth_to_def -> array (len(cds_tenors),) of
+                    expected positive exposure, as produced by
+                    `cva.CVA.epe_profiles`.
+        cds_tenors : arrear grid (years), from 0, shared across all profiles.
+        """
+        import matplotlib.pyplot as plt
+
+        orders = sorted(epe_profiles.keys())
+
+        if ax is None:
+            _, ax = plt.subplots(figsize=(8, 5))
+
+        for i, kth_to_def in enumerate(orders):
+            values = np.asarray(epe_profiles[kth_to_def]) * 10**4
+            ax.plot(cds_tenors, values, marker="o", markersize=4, linewidth=1.5,
+                    label=f"{kth_to_def}-th to default", color=PALETTE[i % len(PALETTE)])
+
+        ax.axhline(0, color=NEUTRAL_COLOR, linewidth=0.8)
+        ax.set_xlabel("Time (years)")
+        ax.set_ylabel("EPE (bps of notional)")
+        ax.set_title("Expected Positive Exposure Profile by k-th to Default", loc="left", fontsize=14,
+                     color=NEUTRAL_COLOR)
+        ax.grid(axis="y", color="lightgrey", linewidth=0.5)
+        ax.set_axisbelow(True)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        if len(orders) > 1:
+            ax.legend(loc="best", frameon=False)
+
+        if show:
+            plt.tight_layout()
+            plt.show()
+            plt.close(ax.get_figure())
+
+        return ax
+
 def plot_hazard_rate_paths(hazard_paths, t_grid, mu=None, show=True):
     """Plot simulated mean-reverting hazard-rate paths (project extension),
     one subplot per name, each overlaying every simulated path.
